@@ -51,3 +51,12 @@ pub(crate) fn opt_amount<'de, D: Deserializer<'de>>(
             .map_err(|_| D::Error::custom(format!("`{text}` is not an amount"))),
     }
 }
+
+pub(crate) fn ser_number<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+    // The API writes whole numbers without a fraction.
+    if value.fract() == 0.0 && value.abs() < 9_007_199_254_740_992.0 {
+        serializer.serialize_i64(*value as i64)
+    } else {
+        serializer.serialize_f64(*value)
+    }
+}
