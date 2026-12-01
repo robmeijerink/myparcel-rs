@@ -227,3 +227,36 @@ fn unknown_values_survive_serialization() {
     let again: CapabilitiesResponse = serde_json::from_value(value).unwrap();
     assert_eq!(again, response);
 }
+
+#[test]
+fn contract_definitions_keep_lists_and_insurance_when_serialized() {
+    let api = json!({
+        "carrier": "POSTNL",
+        "packageTypes": ["PACKAGE"],
+        "deliveryTypes": ["STANDARD_DELIVERY"],
+        "transactionTypes": ["B2C"],
+        "collo": {"max": 1},
+        "options": {
+            "requiresSignature": {
+                "isSelectedByDefault": false,
+                "isRequired": false,
+                "requires": ["recipientOnlyDelivery"]
+            },
+            "insurance": {
+                "isSelectedByDefault": false,
+                "isRequired": false,
+                "insuredAmount": {"max": {"currency": "EUR", "amount": 500000}}
+            }
+        }
+    });
+    let definition: ContractDefinition = serde_json::from_value(api.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&definition).unwrap(), api);
+}
+
+#[test]
+fn fractional_measures_keep_their_fraction() {
+    let mut fixture = fixture_json("capabilities");
+    fixture["results"][0]["physicalProperties"]["weight"]["min"]["value"] = json!(0.5);
+    let response: CapabilitiesResponse = serde_json::from_value(fixture.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&response).unwrap(), fixture);
+}
