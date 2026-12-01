@@ -403,6 +403,100 @@ fn shipment_options_cover_the_spec_flags() {
     assert_eq!(ours, spec_names);
 }
 
+fn option_names(spec: &Value, name: &str) -> BTreeSet<String> {
+    let schema = &spec["components"]["schemas"][name];
+    let mut names = BTreeSet::new();
+    for part in schema["allOf"].as_array().unwrap() {
+        let part = match part["$ref"].as_str() {
+            Some(reference) => {
+                &spec["components"]["schemas"][reference.rsplit('/').next().unwrap()]
+            }
+            None => part,
+        };
+        if let Some(properties) = part["properties"].as_object() {
+            names.extend(properties.keys().cloned());
+        }
+    }
+    names
+}
+
+#[test]
+fn response_option_names_map_onto_the_v1_names() {
+    let spec = spec();
+    for kind in ["response", "contract-definitions_response"] {
+        let v2 = option_names(
+            &spec,
+            &format!("_ref_capabilities_{kind}_options_options-v2"),
+        );
+        let v1 = option_names(
+            &spec,
+            &format!("_ref_capabilities_{kind}_options_options-v1"),
+        );
+        let mapped: BTreeSet<String> = v2
+            .iter()
+            .map(|name| {
+                myparcel_rs::capabilities::shipments_option_name(name)
+                    .unwrap_or_else(|| panic!("{name} has no shipments name"))
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(mapped, v1, "{kind}");
+    }
+}
+
+#[test]
+fn shipments_option_names_exist_on_the_shipments_endpoints() {
+    let spec = spec();
+    let schemas = &spec["components"]["schemas"];
+    let mut endpoint: BTreeSet<String> = schemas["_ref_shipment_options_options"]["properties"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .cloned()
+        .collect();
+    endpoint.extend(
+        schemas["_ref_shipment_options_insurance"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned(),
+    );
+    endpoint.extend(
+        schemas["_ref_shipment_shipment_options_returns"]["properties"]["options"]["properties"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned(),
+    );
+    for name in option_names(&spec, "_ref_capabilities_response_options_options-v2") {
+        let v1 = myparcel_rs::capabilities::shipments_option_name(&name).unwrap();
+        assert!(endpoint.contains(v1), "{name} maps to {v1}");
+    }
+}
+
+#[test]
+fn serialized_capabilities_satisfy_the_response_schemas() {
+    let spec = spec();
+    let response: myparcel_rs::capabilities::CapabilitiesResponse =
+        serde_json::from_value(fixture_json("capabilities")).unwrap();
+    assert_valid(
+        &spec,
+        "capabilities_responses_capabilities-v2",
+        &serde_json::to_value(&response).unwrap(),
+    );
+
+    let definitions: Vec<myparcel_rs::capabilities::ContractDefinition> =
+        serde_json::from_value(fixture_json("contract_definitions")["items"].clone()).unwrap();
+    let mut serialized = json!({"items": serde_json::to_value(&definitions).unwrap()});
+    // The contract definition option schema is unsatisfiable, as noted in the fixture test below.
+    serialized["items"][0]["options"] = json!({});
+    assert_valid(
+        &spec,
+        "capabilities_responses_contract-definitions-v2",
+        &serialized,
+    );
+}
+
 fn fixture_json(name: &str) -> Value {
     serde_json::from_str(&common::fixture(name)).unwrap()
 }

@@ -74,6 +74,19 @@ impl ShipmentOption {
             Self::Tracked => None,
         }
     }
+
+    /// The flag for an option name in a capabilities response, if it is a flag.
+    ///
+    /// Responses also report `tracked`, which requests cannot ask for.
+    pub fn from_capabilities_name(name: &str) -> Option<Self> {
+        if name == "tracked" {
+            return Some(Self::Tracked);
+        }
+        Self::ALL
+            .iter()
+            .copied()
+            .find(|option| option.capabilities_name() == Some(name))
+    }
 }
 
 string_enum! {

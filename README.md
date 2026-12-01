@@ -104,6 +104,16 @@ let answer = client.capabilities().get(&request).await?;
 
 `capabilities().contract_definitions` lists what each carrier offers across the contracts of the account.
 
+Both answers can hold values that this version cannot send to the shipments endpoint, such as a new carrier. `supported()` leaves those out. The answer itself stays complete:
+
+```rust
+let offered = answer.supported();
+```
+
+The options are keyed by their capabilities name. `ShipmentOption::from_capabilities_name` gives the matching flag, and `capabilities::shipments_option_name` the name the shipments endpoints use, for example `signature` for `requiresSignature`.
+
+Both answers implement `Serialize` with the field names of the API, so you can cache them and read them back. Values this crate does not know are kept; fields it does not read are left out.
+
 ### Errors
 
 Failed requests return `Error::Api` with the status, the message, the request id and the problems the API lists:

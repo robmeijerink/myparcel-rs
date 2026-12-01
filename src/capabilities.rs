@@ -17,6 +17,7 @@ use crate::enums::{
 use crate::error::{Error, Result, ValidationError};
 use crate::http::{Context, Host, Operation, Request, Response};
 use crate::reported::Reported;
+use crate::serde_util::ser_number;
 use crate::shipments::response::Price;
 use crate::shipments::{NewShipment, ShipmentOption};
 use crate::types::{Cents, ContractId, ShopId};
@@ -65,6 +66,19 @@ string_enum! {
         SaturdayDelivery = "saturdayDelivery",
         /// Scheduled collection.
         ScheduledCollection = "scheduledCollection",
+    }
+}
+
+/// The option name of the shipments endpoints for an option name in a capabilities response.
+///
+/// Covers the flags of [`ShipmentOption`] and `insurance`, `cash_on_delivery` and
+/// `printerless_return`. Returns `None` for a name this crate does not know.
+pub fn shipments_option_name(name: &str) -> Option<&'static str> {
+    match name {
+        "insurance" => Some("insurance"),
+        "requiresCashOnDelivery" => Some("cash_on_delivery"),
+        "printReturnLabelAtDropOff" => Some("printerless_return"),
+        _ => ShipmentOption::from_capabilities_name(name).map(ShipmentOption::as_str),
     }
 }
 
@@ -451,27 +465,31 @@ pub struct InsuranceInfo {
 }
 
 /// A range of amounts.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct AmountRange {
     /// The default amount.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub default: Option<Price>,
     /// The smallest amount.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub min: Option<Price>,
     /// The largest amount.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub max: Option<Price>,
 }
 
 /// A value with its unit.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Measure {
     /// The value.
+    #[serde(serialize_with = "ser_number")]
     pub value: f64,
     /// The unit, such as `g` or `cm`.
     pub unit: String,
 }
 
 /// The limits of a physical property.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct PropertyLimits {
     /// The smallest value.
     pub min: Measure,
@@ -482,7 +500,7 @@ pub struct PropertyLimits {
 }
 
 /// The contract a capability comes from.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Contract {
     /// The contract id.
     pub id: ContractId,
@@ -502,13 +520,120 @@ string_enum! {
 }
 
 /// The number of colli a shipment can have.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Collo {
     /// The largest number of colli.
     pub max: u32,
 }
 
 type OptionMap = BTreeMap<String, OptionInfo>;
+
+/// Whether empty `requires` and `excludes` lists are written. The capabilities response requires
+/// them; the contract definitions response does not allow them.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lists {
+    Always,
+    WhenNotEmpty,
+}
+
+fn serialize_rules<M: SerializeMap>(
+    map: &mut M,
+    is_selected_by_default: bool,
+    is_required: bool,
+    requires: &[String],
+    excludes: &[String],
+    lists: Lists,
+) -> std::result::Result<(), M::Error> {
+    map.serialize_entry("isSelectedByDefault", &is_selected_by_default)?;
+    map.serialize_entry("isRequired", &is_required)?;
+    for (key, list) in [("requires", requires), ("excludes", excludes)] {
+        if lists == Lists::Always || !list.is_empty() {
+            map.serialize_entry(key, list)?;
+        }
+    }
+    Ok(())
+}
+
+struct ReportedOptions<'a> {
+    options: &'a OptionMap,
+    insurance: Option<&'a InsuranceInfo>,
+    lists: Lists,
+}
+
+impl Serialize for ReportedOptions<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        struct Rules<'a>(&'a OptionInfo, Lists);
+
+        impl Serialize for Rules<'_> {
+            fn serialize<S: Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                let Self(info, lists) = self;
+                let mut map = serializer.serialize_map(None)?;
+                serialize_rules(
+                    &mut map,
+                    info.is_selected_by_default,
+                    info.is_required,
+                    &info.requires,
+                    &info.excludes,
+                    *lists,
+                )?;
+                map.end()
+            }
+        }
+
+        struct Insurance<'a>(&'a InsuranceInfo, Lists);
+
+        impl Serialize for Insurance<'_> {
+            fn serialize<S: Serializer>(
+                &self,
+                serializer: S,
+            ) -> std::result::Result<S::Ok, S::Error> {
+                let Self(info, lists) = self;
+                let mut map = serializer.serialize_map(None)?;
+                serialize_rules(
+                    &mut map,
+                    info.is_selected_by_default,
+                    info.is_required,
+                    &info.requires,
+                    &info.excludes,
+                    *lists,
+                )?;
+                if let Some(value) = &info.insured_amount {
+                    map.serialize_entry("insuredAmount", value)?;
+                }
+                for (key, value) in [
+                    ("default", &info.default),
+                    ("min", &info.min),
+                    ("max", &info.max),
+                ] {
+                    if let Some(value) = value {
+                        map.serialize_entry(key, value)?;
+                    }
+                }
+                map.end()
+            }
+        }
+
+        let mut map = serializer.serialize_map(None)?;
+        for (name, info) in self.options {
+            map.serialize_entry(name, &Rules(info, self.lists))?;
+        }
+        if let Some(info) = self.insurance {
+            map.serialize_entry("insurance", &Insurance(info, self.lists))?;
+        }
+        map.end()
+    }
+}
+
+fn retain_known<T>(values: &mut Vec<Reported<T>>) {
+    values.retain(|value| value.known().is_some());
+}
+
+fn retain_shipments_options(options: &mut OptionMap) {
+    options.retain(|name, _| shipments_option_name(name).is_some());
+}
 
 fn split_options(
     mut raw: BTreeMap<String, Value>,
@@ -529,6 +654,9 @@ fn split_options(
 }
 
 /// What one carrier offers for the asked destination.
+///
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawCapability")]
 pub struct Capability {
@@ -590,16 +718,66 @@ impl Capability {
     pub fn option(&self, option: CapabilityOption) -> Option<&OptionInfo> {
         self.options.get(option.as_str())
     }
+
+    /// Only what can be sent to the shipments endpoint: `None` for a carrier this crate does
+    /// not know, and without unknown package types, delivery types and options.
+    pub fn supported(mut self) -> Option<Self> {
+        self.carrier.known()?;
+        retain_known(&mut self.package_types);
+        retain_known(&mut self.delivery_types);
+        retain_shipments_options(&mut self.options);
+        Some(self)
+    }
+}
+
+impl Serialize for Capability {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("carrier", &self.carrier)?;
+        if let Some(value) = &self.contract {
+            map.serialize_entry("contract", value)?;
+        }
+        map.serialize_entry("packageTypes", &self.package_types)?;
+        map.serialize_entry("deliveryTypes", &self.delivery_types)?;
+        map.serialize_entry("transactionTypes", &self.transaction_types)?;
+        map.serialize_entry("collo", &self.collo)?;
+        map.serialize_entry(
+            "options",
+            &ReportedOptions {
+                options: &self.options,
+                insurance: self.insurance.as_ref(),
+                lists: Lists::Always,
+            },
+        )?;
+        map.serialize_entry("physicalProperties", &self.physical_properties)?;
+        map.end()
+    }
 }
 
 /// The answer of the capabilities API.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+///
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct CapabilitiesResponse {
     /// One entry per carrier and contract that matches.
     pub results: Vec<Capability>,
 }
 
 impl CapabilitiesResponse {
+    /// Only the results and values that can be sent to the shipments endpoint.
+    ///
+    /// See [`Capability::supported`].
+    pub fn supported(self) -> Self {
+        Self {
+            results: self
+                .results
+                .into_iter()
+                .filter_map(Capability::supported)
+                .collect(),
+        }
+    }
+
     /// The package types of all results, without duplicates.
     pub fn package_types(&self) -> Vec<&Reported<PackageTypeV2>> {
         unique(self.results.iter().flat_map(|c| &c.package_types))
@@ -669,6 +847,9 @@ string_enum! {
 }
 
 /// What a carrier offers across all contracts of the account.
+///
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawContractDefinition")]
 pub struct ContractDefinition {
@@ -713,6 +894,38 @@ impl TryFrom<RawContractDefinition> for ContractDefinition {
             options,
             insurance,
         })
+    }
+}
+
+impl ContractDefinition {
+    /// Only what can be sent to the shipments endpoint: `None` for a carrier this crate does
+    /// not know, and without unknown package types, delivery types and options.
+    pub fn supported(mut self) -> Option<Self> {
+        self.carrier.known()?;
+        retain_known(&mut self.package_types);
+        retain_known(&mut self.delivery_types);
+        retain_shipments_options(&mut self.options);
+        Some(self)
+    }
+}
+
+impl Serialize for ContractDefinition {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(None)?;
+        map.serialize_entry("carrier", &self.carrier)?;
+        map.serialize_entry("packageTypes", &self.package_types)?;
+        map.serialize_entry("deliveryTypes", &self.delivery_types)?;
+        map.serialize_entry("transactionTypes", &self.transaction_types)?;
+        map.serialize_entry("collo", &self.collo)?;
+        map.serialize_entry(
+            "options",
+            &ReportedOptions {
+                options: &self.options,
+                insurance: self.insurance.as_ref(),
+                lists: Lists::WhenNotEmpty,
+            },
+        )?;
+        map.end()
     }
 }
 

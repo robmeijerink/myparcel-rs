@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use serde::de::Error as _;
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
 use crate::enums::{
@@ -15,10 +15,14 @@ use crate::shipments::options::ShipmentOption;
 use crate::types::{AccountId, ContractId, ShipmentId, ShopId};
 
 /// An amount of money reported by the API.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Price {
     /// The amount in the lowest denomination of the currency, e.g. cents.
-    #[serde(default, deserialize_with = "opt_amount")]
+    #[serde(
+        default,
+        deserialize_with = "opt_amount",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub amount: Option<u64>,
     /// The currency; empty when the API does not know it.
     pub currency: String,
