@@ -655,7 +655,8 @@ fn split_options(
 
 /// What one carrier offers for the asked destination.
 ///
-/// Serializes to the JSON the API sent, unknown values included.
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawCapability")]
 pub struct Capability {
@@ -755,7 +756,8 @@ impl Serialize for Capability {
 
 /// The answer of the capabilities API.
 ///
-/// Serializes to the JSON the API sent, unknown values included.
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct CapabilitiesResponse {
     /// One entry per carrier and contract that matches.
@@ -846,7 +848,8 @@ string_enum! {
 
 /// What a carrier offers across all contracts of the account.
 ///
-/// Serializes to the JSON the API sent, unknown values included.
+/// Serializes with the field names of the API. Values this crate does not know are kept; fields it
+/// does not read are left out.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(try_from = "RawContractDefinition")]
 pub struct ContractDefinition {

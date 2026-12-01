@@ -10,8 +10,8 @@ Follows the PHP SDK 11.4.0.
   carriers, package types, delivery types and options that this version cannot send to the
   shipments endpoint.
 - `CapabilitiesResponse`, `Capability`, `ContractDefinition` and the types they contain, `Price`
-  included, implement `Serialize`, so a response can be stored and read back. Unknown values are
-  kept as the API sent them.
+  included, implement `Serialize`, so a response can be stored and read back. Values this version
+  does not know are kept; fields it does not read are left out.
 
 ## 0.2.0
 
